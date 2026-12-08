@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inventory and Sales System</title>
+<style>
+:root{--bg:#f1f1f6;--card:#fff;--ink:#1d1c2b;--line:#d0cfdd;--main:#41398f;--on:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#131220;--card:#1e1c30;--ink:#eae9f5;--line:#3a3756;--main:#ada4ff;--on:#12102a;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--main);color:var(--on);padding:1rem}
+h1,h2{margin:0 0 .5rem;font-size:1.15rem}header h1{margin:0;font-size:1.4rem}
+main{max-width:960px;margin:auto;padding:1rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:1rem;margin-bottom:1rem;overflow-x:auto}
+form{display:flex;flex-wrap:wrap;gap:.5rem}
+input,button{font:inherit;padding:.5rem;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button{cursor:pointer}
+button.primary{background:var(--main);color:var(--on)}
+table{width:100%;border-collapse:collapse;margin-top:.5rem}
+th,td{text-align:left;padding:.4rem;border-bottom:1px solid var(--line)}
+.total{font-size:1.6rem;font-weight:700}
+</style>
+</head>
+<body>
+<header><h1>Inventory and Sales System</h1></header>
+<main>
+<section>
+  <h2>Add or update product</h2>
+  <form id="productForm">
+    <input id="name" placeholder="Product name" required aria-label="Product name">
+    <input id="price" type="number" min="0.01" step="0.01" placeholder="Price" required aria-label="Price">
+    <input id="stock" type="number" min="0" step="1" placeholder="Stock" required aria-label="Stock">
+    <button class="primary">Save product</button>
+  </form>
+  <table><thead><tr><th>Product</th><th>Price</th><th>Stock</th><th>Actions</th></tr></thead><tbody id="products"></tbody></table>
+</section>
+<section>
+  <h2>Cart</h2>
+  <table><thead><tr><th>Product</th><th>Qty</th><th>Subtotal</th><th></th></tr></thead><tbody id="cart"></tbody></table>
+  <p class="total">Total: <span id="total"></span></p>
+  <form id="payForm">
+    <input id="cash" type="number" min="0" step="0.01" placeholder="Cash received" required aria-label="Cash received">
+    <button class="primary">Complete sale</button>
+  </form>
+  <p id="msg" role="status"></p>
+</section>
+<section>
+  <h2>Sales history (<span id="revenue"></span>)</h2>
+  <table><thead><tr><th>Date</th><th>Items</th><th>Total</th></tr></thead><tbody id="sales"></tbody></table>
+</section>
+</main>
+<script>
+const KEY = 'pos_data';
+const $ = s => document.querySelector(s);
+const peso = c => '₱' + (c / 100).toFixed(2);
+let db = {products: [], sales: []};
+let cart = {};
+
+try { db = JSON.parse(localStorage.getItem(KEY)) || db; }
+catch (e) { $('#msg').textContent = 'Saved records could not be loaded.'; }
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); }
+  catch (e) { alert('Could not save. Check your browser storage settings.'); }
+}
+
+function row(body, values, actions = []) {
+  const tr = $(body).insertRow();
+  values.forEach(v => tr.insertCell().textContent = v);
+  if (!actions.length) return;
+  const cell = tr.insertCell();
+  actions.forEach(([text, fn]) => {
+    const b = document.createElement('button');
+    b.textContent = text;
+    b.onclick = fn;
+    cell.append(b, ' ');
+  });
+}
+
+const find = id => db.products.find(p => p.id === id);
+const cartTotal = () => Object.entries(cart).reduce((t, [id, q]) => t + find(id).price * q, 0);
+
+function render() {
+  ['#products', '#cart', '#sales'].forEach(s => $(s).innerHTML = '');
+  db.products.forEach(p => row('#products', [p.name, peso(p.price), p.stock], [
+    ['Add to cart', () => {
+      if ((cart[p.id] || 0) >= p.stock) { $('#msg').textContent = 'Not enough stock for ' + p.name + '.'; return; }
+      cart[p.id] = (cart[p.id] || 0) + 1;
+      $('#msg').textContent = p.name + ' added to cart.';
+      render();
+    }],
+    ['Edit', () => {
+      $('#name').value = p.name;
+      $('#price').value = p.price / 100;
+      $('#stock').value = p.stock;
+      $('#productForm').dataset.id = p.id;
+      $('#name').focus();
+    }],
+    ['Delete', () => {
+      if (!confirm('Delete ' + p.name + '?')) return;
+      db.products = db.products.filter(x => x !== p);
+      delete cart[p.id];
+      save(); render();
+    }]
+  ]));
+  Object.entries(cart).forEach(([id, q]) => {
+    const p = find(id);
+    row('#cart', [p.name, q, peso(p.price * q)], [['Remove', () => { delete cart[id]; render(); }]]);
+  });
+  db.sales.slice().reverse().forEach(s => row('#sales', [s.date, s.items, peso(s.total)]));
+  $('#total').textContent = peso(cartTotal());
+  $('#revenue').textContent = peso(db.sales.reduce((t, s) => t + s.total, 0));
+}
+
+$('#productForm').onsubmit = e => {
+  e.preventDefault();
+  const form = e.target;
+  const data = {
+    name: $('#name').value.trim(),
+    price: Math.round($('#price').value * 100),
+    stock: Number($('#stock').value)
+  };
+  if (!data.name) return;
+  const old = find(form.dataset.id);
+  if (old) {
+    Object.assign(old, data);
+    delete cart[old.id];
+  } else {
+    db.products.push({id: String(Date.now()), ...data});
+  }
+  delete form.dataset.id;
+  form.reset();
+  save(); render();
+};
+
+$('#payForm').onsubmit = e => {
+  e.preventDefault();
+  const total = cartTotal();
+  const cash = Math.round($('#cash').value * 100);
+  if (!total) { $('#msg').textContent = 'The cart is empty.'; return; }
+  if (cash < total) { $('#msg').textContent = 'Cash is short by ' + peso(total - cash) + '.'; return; }
+  const items = Object.entries(cart).map(([id, q]) => {
+    const p = find(id);
+    p.stock -= q;
+    return q + ' x ' + p.name;
+  }).join(', ');
+  db.sales.push({date: new Date().toLocaleString(), items, total});
+  cart = {};
+  e.target.reset();
+  $('#msg').textContent = 'Sale completed. Change: ' + peso(cash - total);
+  save(); render();
+};
+
+render();
+</script>
+</body>
+</html>
